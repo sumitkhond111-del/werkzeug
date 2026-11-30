@@ -180,3 +180,35 @@ Content-Type: text/plain; charset="UTF-8"
     for event in events:
         result += encoder.send_event(event)
     assert data == result
+
+
+@pytest.mark.parametrize("payload", [b"", b"abc", b"abc\r\n", b"abc--WZBOUNDfoo\r\n"])
+def test_chunked_closing_boundary_no_stray_byte(payload: bytes) -> None:
+    boundary = b"WZBOUND"
+    body = (
+        b'--WZBOUND\r\nContent-Disposition: form-data; name="a"\r\n\r\n'
+        + payload
+        + b"\r\n--WZBOUND--\r\n"
+    )
+    for chunk_size in (1, 2, 3, 5, len(body)):
+        decoder = MultipartDecoder(boundary)
+        received = bytearray()
+        chunks = [body[i : i + chunk_size] for i in range(0, len(body), chunk_size)]
+        idx = 0
+        fed_eof = False
+        while True:
+            event = decoder.next_event()
+            if isinstance(event, NeedData):
+                if idx < len(chunks):
+                    decoder.receive_data(chunks[idx])
+                    idx += 1
+                elif not fed_eof:
+                    decoder.receive_data(None)
+                    fed_eof = True
+                else:
+                    break
+            elif isinstance(event, Data):
+                received.extend(event.data)
+            elif isinstance(event, Epilogue):
+                break
+        assert bytes(received) == payload

@@ -262,9 +262,27 @@ class MultipartDecoder:
                 data_end = match.start()
                 del_index = match.end()
             else:
-                data_end = del_index = (
-                    self._last_partial_boundary_index(data[data_start:]) + data_start
-                )
+                suffix_re = rb"(?:-|-{2}[^\S\n\r]*\r?|[^\S\n\r]*\r?)"
+                boundary_pos = data.rfind(b"--" + self.boundary, data_start)
+                if (
+                    boundary_pos > data_start
+                    and data[boundary_pos - 1] in (0x0A, 0x0D)
+                    and re.fullmatch(
+                        suffix_re,
+                        data[boundary_pos + 2 + len(self.boundary) :],
+                    )
+                ):
+                    lb_pos = (
+                        boundary_pos - 2
+                        if boundary_pos - 1 > data_start
+                        and data[boundary_pos - 2 : boundary_pos] == b"\r\n"
+                        else boundary_pos - 1
+                    )
+                    data_end = del_index = lb_pos
+                else:
+                    data_end = del_index = (
+                        self._last_partial_boundary_index(data[data_start:]) + data_start
+                    )
             more_data = match is None
         return bytes(data[data_start:data_end]), del_index, more_data
 
@@ -282,6 +300,8 @@ class MultipartDecoder:
         else:
             if last_nl < complete_boundary_index:
                 last_nl = len(data)
+            elif last_nl > 0 and data[last_nl - 1] == 0x0D:
+                last_nl -= 1
         try:
             last_cr = data.rindex(b"\r")
         except ValueError:
